@@ -1,4 +1,4 @@
-app = "change-me-call-to-message"
+app = "livekit-whatsapp-backend"
 primary_region = "dfw"
 
 [build]
