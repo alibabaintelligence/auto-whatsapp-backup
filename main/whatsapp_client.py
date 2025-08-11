@@ -95,6 +95,32 @@ async def send_template_message(
     return await _post_json(f"{_api_base(phone_number_id)}/messages", body)
 
 
+def build_order_template_components(
+    *,
+    restaurant_name: str,
+    order_id: str,
+    order_type: Optional[str],
+    items_text: str,
+    total_text: str,
+) -> Dict[str, Any]:
+    # Example body parameters order: restaurant, order_id, order_type, items bloc, total
+    body_params: list[Dict[str, Any]] = [
+        {"type": "text", "text": restaurant_name},
+        {"type": "text", "text": order_id},
+        {"type": "text", "text": (order_type or "")},
+        {"type": "text", "text": items_text},
+        {"type": "text", "text": total_text},
+    ]
+    # WhatsApp Cloud API expects an array of components, each with a required "type".
+    # We only send the body component here; header/footer are part of the static template text.
+    return [
+        {
+            "type": "body",
+            "parameters": body_params,
+        }
+    ]
+
+
 async def send_image_message(
     phone_number: str,
     image_url: str,

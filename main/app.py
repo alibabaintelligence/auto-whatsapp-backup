@@ -8,7 +8,12 @@ from typing import Any, List, Optional
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
-from .config import WHATSAPP_SEND_ENABLED, WHATSAPP_PHONE_NUMBER_ID
+from .config import (
+    WHATSAPP_SEND_ENABLED,
+    WHATSAPP_PHONE_NUMBER_ID,
+    WHATSAPP_ORDER_TEMPLATE_NAME,
+    WHATSAPP_TEMPLATE_LANGUAGE,
+)
 from . import whatsapp_client as wa
 
 
@@ -209,10 +214,50 @@ async def send_confirmed_order(payload: SendConfirmedOrderRequest) -> SendRespon
         preview = None
 
     if WHATSAPP_SEND_ENABLED:
+        # Prefer template for new users / outside 24h window if configured
+        use_template = bool(WHATSAPP_ORDER_TEMPLATE_NAME)
         logger.info(
-            f"/send-confirmed-order sending via Cloud API to={payload.to_phone_number} phone_number_id={WHATSAPP_PHONE_NUMBER_ID}"
+            f"/send-confirmed-order sending via Cloud API to={payload.to_phone_number} phone_number_id={WHATSAPP_PHONE_NUMBER_ID} "
+            f"use_template={use_template} template={WHATSAPP_ORDER_TEMPLATE_NAME}"
         )
-        res = await wa.send_text_message(payload.to_phone_number, preview or "Pedido confirmado", phone_number_id=None)
+        if use_template:
+            # Build compact items string and total
+            od = payload.order_details
+            items_lines = []
+            for it in od.items:
+                name = it.item_id.replace("_", " ").title()
+                items_lines.append(f"{it.quantity}× {name}")
+            items_text = "\n".join(items_lines)
+            total_text = f"${od.summary.total:.2f}"
+            # Add emoji to order type for a nicer UX
+            ot_raw = (od.order_type or "").strip().lower()
+            if ot_raw in ("delivery", "entrega"):
+                order_type_text = "🚚 Entrega"
+            elif ot_raw in ("pickup", "recoger", "para recoger", "takeout"):
+                order_type_text = "🛍️ Para recoger"
+            else:
+                order_type_text = (od.order_type or "").title()
+            components = wa.build_order_template_components(
+                restaurant_name=payload.restaurant_name or payload.restaurant_id,
+                order_id=od.order_id,
+                order_type=order_type_text,
+                items_text=items_text,
+                total_text=total_text,
+            )
+            logger.info(
+                f"/send-confirmed-order template name={WHATSAPP_ORDER_TEMPLATE_NAME} lang={WHATSAPP_TEMPLATE_LANGUAGE} "
+                f"params=[{{1}}={payload.restaurant_name or payload.restaurant_id}, {{2}}={od.order_id}, "
+                f"{{3}}={order_type_text}, {{4}}={{items:{len(od.items)}}}, {{5}}={total_text}]"
+            )
+            res = await wa.send_template_message(
+                payload.to_phone_number,
+                WHATSAPP_ORDER_TEMPLATE_NAME,
+                language=WHATSAPP_TEMPLATE_LANGUAGE,
+                components=components,
+                phone_number_id=None,
+            )
+        else:
+            res = await wa.send_text_message(payload.to_phone_number, preview or "Pedido confirmado", phone_number_id=None)
         if res.get("success"):
             mid = res.get("message_id")
             logger.info(f"/send-confirmed-order sent message_id={mid}")

@@ -56,8 +56,61 @@ Response (success):
 { "message_id": "wamid.HBgL...", "status": "queued" }
 ```
 
+Template vs free‑form
+- If the backend has `WHATSAPP_ORDER_TEMPLATE_NAME` configured, it will send a WhatsApp template message (recommended for new users/outside 24h).
+- If not configured, it sends a free‑form text (works only within 24h of user’s last message).
+
 What the recipient sees
 - A concise message including: restaurant name, confirmation number, list of items (with quantities/modifiers), and total.
+
+---
+
+## Create the Order Confirmation Template (Meta)
+Use WhatsApp Manager in your Meta Business account:
+
+1) Go to WhatsApp Manager → Account → Message templates → Create template
+2) Choose Category: Utility (or Transactional), Language: `es`, Name: `order_confirmation_v1`
+3) Recommended components
+   - Header: None (leave empty)
+   - Body (with 5 placeholders in this order — the backend fills them). Include more static text and emojis to reduce the variables/text ratio and make it friendlier:
+```
+📞🧾 Confirmación de pedido
+
+✅ Gracias por comprar en *{{1}}*!
+Hemos recibido tu solicitud y estamos preparando todo para ti.
+🆔 *#{{2}}* .
+
+🔎 Detalles de orden a continuación:
+
+Tipo de pedido es ({{3}})
+
+🍽️ Productos:
+{{4}}
+
+💵 Importe total:
+*{{5}}*
+
+🤖 Este es un mensaje automático; 🔐 por favor, no compartas datos sensibles.
+```
+
+Sample placeholder values for template submission:
+- {{1}}: Todo Empanadas
+- {{2}}: ORD-2025-000123
+- {{3}}: Para recoger  (alternativa: Entrega)
+- {{4}}: 2× Carne Picante\n1× Combo Goleador
+- {{5}}: $190.00
+   - Footer (optional): `🙌 Gracias por tu preferencia`
+4) Submit for approval and wait for status “Approved”.
+
+Configure the backend to use the template:
+```
+WHATSAPP_ORDER_TEMPLATE_NAME=order_confirmation_v1
+WHATSAPP_TEMPLATE_LANGUAGE=es
+```
+
+References: WhatsApp template guidelines and 24‑hour window policy
+- Message templates (Meta): https://developers.facebook.com/docs/whatsapp/message-templates/
+- 24‑hour rule explainers: https://www.enchant.com/whatsapp-business-platform-24-hour-rule and https://support.infobip.com/docs/whatsapp/message-types-and-templates/message-types
 
 ---
 

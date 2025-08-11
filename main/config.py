@@ -18,6 +18,8 @@ def _env(name: str, default: Optional[str] = None) -> Optional[str]:
 WHATSAPP_ACCESS_TOKEN: Optional[str] = _env("WHATSAPP_ACCESS_TOKEN")
 WHATSAPP_PHONE_NUMBER_ID: Optional[str] = _env("WHATSAPP_PHONE_NUMBER_ID")
 WHATSAPP_API_VERSION: str = _env("WHATSAPP_API_VERSION", "v23.0")
+WHATSAPP_ORDER_TEMPLATE_NAME: Optional[str] = _env("WHATSAPP_ORDER_TEMPLATE_NAME")
+WHATSAPP_TEMPLATE_LANGUAGE: str = _env("WHATSAPP_TEMPLATE_LANGUAGE", "es")
 
 # Networking
 WHATSAPP_TIMEOUT_SECONDS: float = float(_env("WHATSAPP_TIMEOUT_SECONDS", "20"))
