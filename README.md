@@ -5,6 +5,7 @@ Public base URL: [https://livekit-whatsapp-backend.fly.dev/](https://livekit-wha
 - Health: `GET /health` → `{ "status": "ok", "whatsapp_send_enabled": bool }`
 - Send order confirmation: `POST /send-confirmed-order`
 - Generic sender: `POST /send-message` (text/template/image/document/interactive)
+- Manual order confirmation (no catalog): `POST /send-confirmed-order-manual`
 
 Note: Phone numbers must be E.164 (e.g. `+15551234567`). Outside the 24‑hour session window, use a pre‑approved template instead of free‑form text.
 
@@ -111,6 +112,29 @@ WHATSAPP_TEMPLATE_LANGUAGE=es
 References: WhatsApp template guidelines and 24‑hour window policy
 - Message templates (Meta): https://developers.facebook.com/docs/whatsapp/message-templates/
 - 24‑hour rule explainers: https://www.enchant.com/whatsapp-business-platform-24-hour-rule and https://support.infobip.com/docs/whatsapp/message-types-and-templates/message-types
+
+---
+
+## Send Confirmed Order (Manual fields)
+Endpoint: `POST /send-confirmed-order-manual`
+
+Use this when you want to bypass any menu/catalog lookup and provide the exact strings to send (restaurant name, items text, and total).
+
+Body:
+```json
+{
+  "to_phone_number": "+15551234567",
+  "restaurant_name": "Todo Empanadas",
+  "order_id": "ORD-2025-000123",
+  "items_text": "2× Carne Picante\n1× Combo Goleador — Refresco: Coca Cola; Carne Picante, Jamón con Queso",
+  "total": 190.0,
+  "order_type": "pickup"
+}
+```
+
+Notes:
+- If a template is configured (recommended for new users/outside 24h), the backend fills placeholders with the provided fields.
+- Otherwise it sends a styled free‑form text.
 
 ---
 
