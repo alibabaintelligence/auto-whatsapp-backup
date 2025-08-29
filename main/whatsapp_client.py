@@ -4,6 +4,7 @@ import asyncio
 from typing import Any, Dict, Optional
 
 import httpx
+import re
 
 from .config import (
     WHATSAPP_ACCESS_TOKEN,
@@ -95,6 +96,18 @@ async def send_template_message(
     return await _post_json(f"{_api_base(phone_number_id)}/messages", body)
 
 
+_WS_CLEAN_RE = re.compile(r"[\t\r\n]+")
+
+
+def _sanitize_template_param_value(value: str) -> str:
+    # Replace newlines/tabs with a concise separator and collapse whitespace
+    cleaned = _WS_CLEAN_RE.sub(" | ", str(value))
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    # Trim and cap length
+    cleaned = cleaned.strip()[:1024]
+    return cleaned
+
+
 def build_order_template_components(
     *,
     restaurant_name: str,
@@ -105,14 +118,38 @@ def build_order_template_components(
 ) -> Dict[str, Any]:
     # Example body parameters order: restaurant, order_id, order_type, items bloc, total
     body_params: list[Dict[str, Any]] = [
-        {"type": "text", "text": restaurant_name},
-        {"type": "text", "text": order_id},
-        {"type": "text", "text": (order_type or "")},
-        {"type": "text", "text": items_text},
-        {"type": "text", "text": total_text},
+        {"type": "text", "text": _sanitize_template_param_value(restaurant_name)},
+        {"type": "text", "text": _sanitize_template_param_value(order_id)},
+        {"type": "text", "text": _sanitize_template_param_value(order_type or "")},
+        {"type": "text", "text": _sanitize_template_param_value(items_text)},
+        {"type": "text", "text": _sanitize_template_param_value(total_text)},
     ]
     # WhatsApp Cloud API expects an array of components, each with a required "type".
     # We only send the body component here; header/footer are part of the static template text.
+    return [
+        {
+            "type": "body",
+            "parameters": body_params,
+        }
+    ]
+
+
+def build_order_status_template_components(
+    *,
+    restaurant_name: str,
+    order_id: str,
+    new_status: str,
+) -> Dict[str, Any]:
+    """Build template components for order status change notifications.
+    
+    Template parameters order: restaurant_name, order_id, new_status
+    """
+    body_params: list[Dict[str, Any]] = [
+        {"type": "text", "text": _sanitize_template_param_value(restaurant_name)},
+        {"type": "text", "text": _sanitize_template_param_value(order_id)},
+        {"type": "text", "text": _sanitize_template_param_value(new_status)},
+    ]
+    
     return [
         {
             "type": "body",

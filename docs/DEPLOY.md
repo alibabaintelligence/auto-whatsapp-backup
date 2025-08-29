@@ -44,13 +44,13 @@ flyctl logs
 
 ### 7) Test (production URL)
 ```bash
-curl -X POST https://<your-app>.fly.dev/send-confirmed-order \
+curl -X POST https://<your-app>.fly.dev/send-order-status-change \
   -H "Content-Type: application/json" \
   -d '{
     "to_phone_number": "+15551234567",
-    "restaurant_id": "todo_empanadas",
     "restaurant_name": "Todo Empanadas",
-    "order_details": { "order_id": "TEST-ORD-1", "items": [{"item_id":"emp","quantity":2,"price":35.0}], "summary": {"total": 70.0} }
+    "order_id": "TEST-ORD-1",
+    "new_status": "Preparando"
   }'
 ```
 

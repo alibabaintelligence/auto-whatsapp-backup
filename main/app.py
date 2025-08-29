@@ -13,6 +13,7 @@ from .config import (
     WHATSAPP_PHONE_NUMBER_ID,
     WHATSAPP_ORDER_TEMPLATE_NAME,
     WHATSAPP_TEMPLATE_LANGUAGE,
+    WHATSAPP_ORDER_STATUS_TEMPLATE_NAME,
 )
 from . import whatsapp_client as wa
 
@@ -107,249 +108,65 @@ class SendResponse(BaseModel):
     status: str
 
 
-class ConfirmedOrderItem(BaseModel):
-    item_id: str
-    quantity: int = Field(ge=1)
-    modifiers: Optional[List[str]] = None
-    combo_components: Optional[List[Any]] = None
-    price: float = Field(ge=0)
+# ===== Order Status Change Template =====
 
-
-class OrderSummary(BaseModel):
-    subtotal: Optional[float] = None
-    total: float = Field(ge=0)
-    items_count: Optional[int] = None
-
-
-class CustomerInfo(BaseModel):
-    name: Optional[str] = None
-    phone: Optional[str] = None
-
-
-class OrderDetails(BaseModel):
-    order_id: str
-    timestamp: Optional[datetime] = None
-    customer: Optional[CustomerInfo] = None
-    items: List[ConfirmedOrderItem]
-    summary: OrderSummary
-    status: Optional[str] = None
-    order_type: Optional[str] = None
-    notes: Optional[str] = None
-
-
-class SendConfirmedOrderRequest(BaseModel):
+class OrderStatusChangeRequest(BaseModel):
     to_phone_number: str
-    restaurant_id: str
-    restaurant_name: Optional[str] = None
-    order_details: OrderDetails
+    restaurant_name: str
+    order_id: str
+    new_status: str
 
 
-def _simulate_whatsapp_send(_: dict) -> SendResponse:
-    ts = datetime.utcnow().strftime("%Y%m%d%H%M%S%f")
-    return SendResponse(message_id=f"wa_simulated_{ts}", status="queued")
+@app.post("/send-order-status-change", response_model=SendResponse)
+async def send_order_status_change(req: OrderStatusChangeRequest) -> SendResponse:
+    """Send order status change notification using WhatsApp template.
+    
+    This endpoint sends a notification when an order status changes (e.g., confirmed, preparing, ready, delivered).
+    """
+    logger.info("/send-order-status-change incoming to=%s payload=%s", req.to_phone_number, req.model_dump())
+    _require_e164(req.to_phone_number)
 
-
-_E164_RE = re.compile(r"^\+[1-9]\d{7,14}$")
-
-
-def _require_e164(phone_number: str, field_name: str = "to_phone_number") -> None:
-    if not isinstance(phone_number, str) or not _E164_RE.match(phone_number):
-        raise HTTPException(status_code=400, detail=f"{field_name} must be E.164 format (e.g., +15551234567)")
-
-
-def _compose_confirmed_order_text(req: "SendConfirmedOrderRequest") -> str:
-    name = req.restaurant_name or req.restaurant_id
-    od = req.order_details
-    lines: List[str] = []
-    item_name_by_id, modifier_name_by_id, modifier_option_name = _load_restaurant_catalog(req.restaurant_id)
-
-    # Header
-    lines.append(f"✅ ¡Gracias por tu pedido en *{name}*! ")
-    lines.append(f"🧾 Confirmación: *#{od.order_id}*")
-
-    # Order type hint
-    order_type = (od.order_type or "").strip().lower()
-    if order_type in ("delivery", "entrega"):
-        lines.append("🚚 Tipo: Entrega")
-    elif order_type in ("pickup", "recoger", "para recoger", "takeout"):
-        lines.append("🛍️ Tipo: Para recoger")
-
-    # Items
-    lines.append("")
-    lines.append("*Resumen:*")
-    for it in od.items:
-        readable = item_name_by_id.get(it.item_id) or it.item_id.replace("_", " ").title()
-        details: List[str] = []
-        # Modifiers like "soda:coca_cola"
-        if it.modifiers:
-            resolved_mods: List[str] = []
-            for mod in it.modifiers:
-                if isinstance(mod, str) and ":" in mod:
-                    mod_id, opt_id = mod.split(":", 1)
-                    mod_label = modifier_name_by_id.get(mod_id, mod_id)
-                    opt_label = modifier_option_name.get((mod_id, opt_id), opt_id.replace("_", " ").title())
-                    resolved_mods.append(f"{mod_label}: {opt_label}")
-                else:
-                    resolved_mods.append(str(mod))
-            if resolved_mods:
-                details.append("; ".join(resolved_mods))
-        # Combo components
-        if it.combo_components:
-            comp_names: List[str] = []
-            for c in it.combo_components:
-                comp_n = None
-                if isinstance(c, dict):
-                    # Prefer explicit name; or map by empanada_id if present
-                    comp_n = c.get("name") or item_name_by_id.get(str(c.get("empanada_id") or ""))
-                    if not comp_n:
-                        comp_n = str(c.get("empanada_id") or c.get("modifier_option") or "").replace("_", " ").title()
-                if comp_n:
-                    comp_names.append(str(comp_n))
-            if comp_names:
-                details.append(", ".join(comp_names))
-        suffix = f" _({'; '.join(details)})_" if details else ""
-        lines.append(f"• {it.quantity}× {readable}{suffix}")
-
-    # Totals
-    lines.append("")
-    lines.append(f"💵 Total: *${od.summary.total:.2f}*")
-
-    # Optional customer + notes
-    if od.customer and (od.customer.name or od.customer.phone):
-        cust_bits: List[str] = []
-        if od.customer.name:
-            cust_bits.append(od.customer.name)
-        if od.customer.phone:
-            cust_bits.append(od.customer.phone)
-        lines.append(f"👤 Cliente: {', '.join(cust_bits)}")
-    if od.notes:
-        lines.append(f"📝 Notas: {od.notes}")
-
-    # Footer
-    lines.append("")
-    lines.append("🙌 ¡Gracias por tu preferencia!")
-
-    message = "\n".join(lines).strip()
-    # Keep message reasonably short for WhatsApp text
-    if len(message) > 2000:
-        message = message[:1997] + "…"
-    return message
-
-
-@app.post("/send-confirmed-order", response_model=SendResponse)
-async def send_confirmed_order(payload: SendConfirmedOrderRequest) -> SendResponse:
-    try:
+    if WHATSAPP_SEND_ENABLED and WHATSAPP_ORDER_STATUS_TEMPLATE_NAME:
         logger.info(
-            "/send-confirmed-order incoming to=%s restaurant_id=%s payload=%s",
-            payload.to_phone_number,
-            payload.restaurant_id,
-            payload.model_dump(),
+            f"/send-order-status-change sending template={WHATSAPP_ORDER_STATUS_TEMPLATE_NAME} lang={WHATSAPP_TEMPLATE_LANGUAGE} "
+            f"to={req.to_phone_number} params=[{{1}}={req.restaurant_name}, {{2}}={req.order_id}, {{3}}={req.new_status}]"
         )
-    except Exception:
-        pass
-    _require_e164(payload.to_phone_number)
-    if payload.order_details and payload.order_details.customer and payload.order_details.customer.phone:
-        _require_e164(payload.order_details.customer.phone, field_name="order_details.customer.phone")
-    if not payload.order_details or len(payload.order_details.items) == 0:
-        raise HTTPException(status_code=400, detail="order_details.items must not be empty")
-
-    # Placeholder: here you would format the order confirmation text and send
-    logger.info(
-        
-        f"/send-confirmed-order to={payload.to_phone_number} restaurant_id={payload.restaurant_id} "
-        f"order_id={payload.order_details.order_id} items={len(payload.order_details.items)} "
-        f"total={payload.order_details.summary.total:.2f} simulate={not WHATSAPP_SEND_ENABLED}"
-    )
-    try:
-        preview = _compose_confirmed_order_text(payload)
-        logger.info("/send-confirmed-order preview=\n" + preview)
-    except Exception:
-        preview = None
-
-    if WHATSAPP_SEND_ENABLED:
-        # Prefer template for new users / outside 24h window if configured
-        use_template = bool(WHATSAPP_ORDER_TEMPLATE_NAME)
-        logger.info(
-            f"/send-confirmed-order sending via Cloud API to={payload.to_phone_number} phone_number_id={WHATSAPP_PHONE_NUMBER_ID} "
-            f"use_template={use_template} template={WHATSAPP_ORDER_TEMPLATE_NAME}"
+        components = wa.build_order_status_template_components(
+            restaurant_name=req.restaurant_name,
+            order_id=req.order_id,
+            new_status=req.new_status,
         )
-        if use_template:
-            # Build compact items string and total
-            od = payload.order_details
-            # Load catalog for pretty naming and modifiers
-            item_name_by_id, modifier_name_by_id, modifier_option_name = _load_restaurant_catalog(payload.restaurant_id)
-            items_lines: List[str] = []
-            for it in od.items:
-                name = item_name_by_id.get(it.item_id) or it.item_id.replace("_", " ").title()
-                parts: List[str] = []
-                if it.modifiers:
-                    mod_parts: List[str] = []
-                    for mod in it.modifiers:
-                        if isinstance(mod, str) and ":" in mod:
-                            mod_id, opt_id = mod.split(":", 1)
-                            mod_label = modifier_name_by_id.get(mod_id, mod_id)
-                            opt_label = modifier_option_name.get((mod_id, opt_id), opt_id.replace("_", " ").title())
-                            mod_parts.append(f"{mod_label}: {opt_label}")
-                        else:
-                            mod_parts.append(str(mod))
-                    if mod_parts:
-                        parts.append("; ".join(mod_parts))
-                if it.combo_components:
-                    comp_names: List[str] = []
-                    for c in it.combo_components:
-                        comp_n = None
-                        if isinstance(c, dict):
-                            comp_n = c.get("name") or item_name_by_id.get(str(c.get("empanada_id") or ""))
-                            if not comp_n:
-                                comp_n = str(c.get("empanada_id") or c.get("modifier_option") or "").replace("_", " ").title()
-                        if comp_n:
-                            comp_names.append(str(comp_n))
-                    if comp_names:
-                        parts.append(", ".join(comp_names))
-                suffix = f" — {'; '.join(parts)}" if parts else ""
-                items_lines.append(f"{it.quantity}× {name}{suffix}")
-            items_text = "\n".join(items_lines)
-            total_text = f"${od.summary.total:.2f}"
-            # Add emoji to order type for a nicer UX
-            ot_raw = (od.order_type or "").strip().lower()
-            if ot_raw in ("delivery", "entrega"):
-                order_type_text = "🚚 Entrega"
-            elif ot_raw in ("pickup", "recoger", "para recoger", "takeout"):
-                order_type_text = "🛍️ Para recoger"
-            else:
-                order_type_text = (od.order_type or "").title()
-            components = wa.build_order_template_components(
-                restaurant_name=payload.restaurant_name or payload.restaurant_id,
-                order_id=od.order_id,
-                order_type=order_type_text,
-                items_text=items_text,
-                total_text=total_text,
-            )
-            logger.info(
-                f"/send-confirmed-order template name={WHATSAPP_ORDER_TEMPLATE_NAME} lang={WHATSAPP_TEMPLATE_LANGUAGE} "
-                f"params=[{{1}}={payload.restaurant_name or payload.restaurant_id}, {{2}}={od.order_id}, "
-                f"{{3}}={order_type_text}, {{4}}={{items:{len(od.items)}}}, {{5}}={total_text}]"
-            )
-            res = await wa.send_template_message(
-                payload.to_phone_number,
-                WHATSAPP_ORDER_TEMPLATE_NAME,
-                language=WHATSAPP_TEMPLATE_LANGUAGE,
-                components=components,
-                phone_number_id=None,
-            )
-        else:
-            res = await wa.send_text_message(payload.to_phone_number, preview or "Pedido confirmado", phone_number_id=None)
+        res = await wa.send_template_message(
+            req.to_phone_number,
+            WHATSAPP_ORDER_STATUS_TEMPLATE_NAME,
+            language=WHATSAPP_TEMPLATE_LANGUAGE,
+            components=components,
+            phone_number_id=None,
+        )
         if res.get("success"):
             mid = res.get("message_id")
-            logger.info(f"/send-confirmed-order sent message_id={mid}")
+            logger.info(f"/send-order-status-change sent message_id={mid}")
             return SendResponse(message_id=mid or "wa_unknown", status="queued")
-        logger.error(f"/send-confirmed-order send failed status={res.get('status')} error={res.get('error')}")
+        logger.error(f"/send-order-status-change send failed status={res.get('status')} error={res.get('error')}")
         raise HTTPException(status_code=res.get("status", 502), detail=res.get("error", "Failed to send"))
 
-    # Simulated send when token not configured
-    sim = _simulate_whatsapp_send(payload.model_dump())
-    logger.info(f"/send-confirmed-order simulated message_id={sim.message_id}")
-    return sim
+    # Fallback to free-form text
+    lines: List[str] = [
+        f"📋 *Nuevo Estado de Pedido*",
+        "",
+        f"🏪 Restaurante: {req.restaurant_name}",
+        f"🧾 ID de Pedido: #{req.order_id}",
+        f"🔄 *Nuevo Estado: {req.new_status}*",
+        "",
+        "🤖 Este es un mensaje automático; 🔐 por favor, no compartas datos sensibles."
+    ]
+    
+    body = "\n".join(lines)
+    logger.info("/send-order-status-change free-form body=\n%s", body)
+    sim_or_res = await wa.send_text_message(req.to_phone_number, body)
+    if sim_or_res.get("success"):
+        return SendResponse(message_id=sim_or_res.get("message_id") or "wa_unknown", status="queued")
+    raise HTTPException(status_code=sim_or_res.get("status", 502), detail=sim_or_res.get("error", "Failed to send"))
 
 
 # ===== Additional generic send endpoints (scaffold) =====
@@ -502,6 +319,18 @@ async def send_confirmed_order_manual(req: ManualOrderTemplateRequest) -> SendRe
     if sim_or_res.get("success"):
         return SendResponse(message_id=sim_or_res.get("message_id") or "wa_unknown", status="queued")
     raise HTTPException(status_code=sim_or_res.get("status", 502), detail=sim_or_res.get("error", "Failed to send"))
+
+
+# ===== Helper Functions =====
+
+_E164_RE = re.compile(r"^\+[1-9]\d{7,14}$")
+
+
+def _require_e164(phone_number: str, field_name: str = "to_phone_number") -> None:
+    if not isinstance(phone_number, str) or not _E164_RE.match(phone_number):
+        raise HTTPException(status_code=400, detail=f"{field_name} must be E.164 format (e.g., +15551234567)")
+
+
 # --- Disabled temporarily: /send-menu-options endpoint ---
 # @app.post("/send-menu-options", response_model=SendResponse)
 # def send_menu_options(payload: SendMenuOptionsRequest) -> SendResponse:
@@ -510,29 +339,7 @@ async def send_confirmed_order_manual(req: ManualOrderTemplateRequest) -> SendRe
 #     loaded_from_file = False
 #     if not payload.items:
 #         menu_data = _load_menu_data(payload.restaurant_id)
-#         if menu_data and isinstance(menu_data, dict):
-#             # Best-effort extraction; adjust as your menu schema requires
-#             items_src = None
-#             for key in ("items", "menu", "menu_items"):
-#                 if isinstance(menu_data.get(key), list):
-#                     items_src = menu_data[key]
-#                     break
-#             if items_src:
-#                 extracted: List[MenuItem] = []
-#                 for entry in items_src[:12]:
-#                     name = entry.get("name") if isinstance(entry, dict) else None
-#                     price = entry.get("price") if isinstance(entry, dict) else None
-#                     if name is not None and price is not None:
-#                         extracted.append(
-#                             MenuItem(
-#                                 id=entry.get("id") if isinstance(entry, dict) else None,
-#                                 name=str(name),
-#                                 price=float(price),
-#                             )
-#                         )
-#                 if extracted:
-#                     payload.items = extracted
-#                     loaded_from_file = True
+#         loaded_from_file = True
 #     if not payload.items or len(payload.items) == 0:
 #         raise HTTPException(status_code=400, detail="No items provided and none found in menu_data.json")
 #
