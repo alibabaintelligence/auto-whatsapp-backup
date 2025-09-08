@@ -16,11 +16,19 @@ def _env(name: str, default: Optional[str] = None) -> Optional[str]:
 
 # WhatsApp Cloud API configuration
 WHATSAPP_ACCESS_TOKEN: Optional[str] = _env("WHATSAPP_ACCESS_TOKEN")
-WHATSAPP_PHONE_NUMBER_ID: Optional[str] = _env("WHATSAPP_PHONE_NUMBER_ID")
 WHATSAPP_API_VERSION: str = _env("WHATSAPP_API_VERSION", "v23.0")
-WHATSAPP_ORDER_TEMPLATE_NAME: Optional[str] = _env("WHATSAPP_ORDER_TEMPLATE_NAME")
-WHATSAPP_ORDER_STATUS_TEMPLATE_NAME: Optional[str] = _env("WHATSAPP_ORDER_STATUS_TEMPLATE_NAME")
+WHATSAPP_ORDER_TEMPLATE_NAME: Optional[str] = _env("WHATSAPP_ORDER_TEMPLATE_NAME", "order_confirmation_v1")
+WHATSAPP_ORDER_STATUS_TEMPLATE_NAME: Optional[str] = _env("WHATSAPP_ORDER_STATUS_TEMPLATE_NAME", "order_status_update")
 WHATSAPP_TEMPLATE_LANGUAGE: str = _env("WHATSAPP_TEMPLATE_LANGUAGE", "es")
+
+# Todo Empanadas WhatsApp Agent Integration
+AGENT_LOGGING_ENABLED: bool = bool(_env("AGENT_LOGGING_ENABLED", "true"))
+AGENT_BASE_URL: str = _env("AGENT_BASE_URL", "https://whatsapp-multi-restaurant-bot.fly.dev")
+AGENT_PHONE_NUMBER_ID: str = _env("AGENT_PHONE_NUMBER_ID", "569247016266969")
+
+# Agent webhook endpoints
+AGENT_ORDERS_STATUS_ENDPOINT: str = f"{_env('AGENT_BASE_URL', 'https://whatsapp-multi-restaurant-bot.fly.dev')}/webhook/orders/status"
+AGENT_CONVERSATIONS_OUTBOUND_ENDPOINT: str = f"{_env('AGENT_BASE_URL', 'https://whatsapp-multi-restaurant-bot.fly.dev')}/webhook/conversations/outbound"
 
 # Networking
 WHATSAPP_TIMEOUT_SECONDS: float = float(_env("WHATSAPP_TIMEOUT_SECONDS", "20"))

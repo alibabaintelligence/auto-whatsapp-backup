@@ -10,10 +10,10 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from .config import (
     WHATSAPP_SEND_ENABLED,
-    WHATSAPP_PHONE_NUMBER_ID,
     WHATSAPP_ORDER_TEMPLATE_NAME,
     WHATSAPP_TEMPLATE_LANGUAGE,
     WHATSAPP_ORDER_STATUS_TEMPLATE_NAME,
+    AGENT_LOGGING_ENABLED,
 )
 from . import whatsapp_client as wa
 
@@ -40,51 +40,74 @@ def healthcheck() -> dict:
     return {"status": "ok", "whatsapp_send_enabled": WHATSAPP_SEND_ENABLED}
 
 
-@app.on_event("startup")
-def on_startup() -> None:
-    logger.info(f"Startup: whatsapp_send_enabled={WHATSAPP_SEND_ENABLED}")
+@app.get("/status")
+def status_check() -> dict:
+    """Detailed status endpoint showing configuration and agent webhook details."""
+    from .config import AGENT_BASE_URL, AGENT_LOGGING_ENABLED, AGENT_PHONE_NUMBER_ID, AGENT_ORDERS_STATUS_ENDPOINT, AGENT_CONVERSATIONS_OUTBOUND_ENDPOINT
+    
+    return {
+        "status": "ok",
+        "whatsapp_send_enabled": WHATSAPP_SEND_ENABLED,
+        "agent_logging_enabled": AGENT_LOGGING_ENABLED,
+        "agent_base_url": AGENT_BASE_URL,
+        "agent_phone_number_id": AGENT_PHONE_NUMBER_ID,
+        "webhook_endpoints": {
+            "orders_status": AGENT_ORDERS_STATUS_ENDPOINT,
+            "conversations_outbound": AGENT_CONVERSATIONS_OUTBOUND_ENDPOINT
+        },
+        "phone_utils": {
+            "module": "phone_utils.py",
+            "features": [
+                "E.164 normalization",
+                "Legacy Mexican number handling", 
+                "Multi-format input support",
+                "International number parsing"
+            ],
+            "default_region": "MX"
+        },
+        "timestamp": datetime.now().isoformat()
+    }
 
+# def _load_restaurant_catalog(restaurant_id: str) -> Tuple[Dict[str, str], Dict[str, str], Dict[Tuple[str, str], str]]:
+#     """Load catalog data for name resolution.
 
-def _load_restaurant_catalog(restaurant_id: str) -> Tuple[Dict[str, str], Dict[str, str], Dict[Tuple[str, str], str]]:
-    """Load catalog data for name resolution.
+#     Returns:
+#       item_name_by_id: maps item/combos id -> display name
+#       modifier_name_by_id: maps modifier id -> display name
+#       modifier_option_name: maps (modifier_id, option_id) -> display name
+#     """
+#     item_name_by_id: Dict[str, str] = {}
+#     modifier_name_by_id: Dict[str, str] = {}
+#     modifier_option_name: Dict[Tuple[str, str], str] = {}
 
-    Returns:
-      item_name_by_id: maps item/combos id -> display name
-      modifier_name_by_id: maps modifier id -> display name
-      modifier_option_name: maps (modifier_id, option_id) -> display name
-    """
-    item_name_by_id: Dict[str, str] = {}
-    modifier_name_by_id: Dict[str, str] = {}
-    modifier_option_name: Dict[Tuple[str, str], str] = {}
+#     menu_path = Path.cwd() / restaurant_id / "menu_data.json"
+#     if not menu_path.exists():
+#         return item_name_by_id, modifier_name_by_id, modifier_option_name
+#     try:
+#         import json
 
-    menu_path = Path.cwd() / restaurant_id / "menu_data.json"
-    if not menu_path.exists():
-        return item_name_by_id, modifier_name_by_id, modifier_option_name
-    try:
-        import json
-
-        with menu_path.open("r", encoding="utf-8") as f:
-            data = json.load(f)
-        # Categories/items
-        for cat in data.get("categories", []) or []:
-            for it in cat.get("items", []) or []:
-                if isinstance(it, dict) and it.get("id") and it.get("name"):
-                    item_name_by_id[str(it["id"])]=str(it["name"]) 
-        # Combos top-level
-        for combo in data.get("combos", []) or []:
-            if isinstance(combo, dict) and combo.get("id") and combo.get("name"):
-                item_name_by_id[str(combo["id"])]=str(combo["name"]) 
-        # Modifiers
-        for mod in data.get("modifiers", []) or []:
-            if isinstance(mod, dict) and mod.get("id") and mod.get("name"):
-                mod_id = str(mod["id"]) 
-                modifier_name_by_id[mod_id]=str(mod["name"]) 
-                for opt in mod.get("options", []) or []:
-                    if isinstance(opt, dict) and opt.get("id") and opt.get("name"):
-                        modifier_option_name[(mod_id, str(opt["id"]))]=str(opt["name"]) 
-    except Exception:
-        return item_name_by_id, modifier_name_by_id, modifier_option_name
-    return item_name_by_id, modifier_name_by_id, modifier_option_name
+#         with menu_path.open("r", encoding="utf-8") as f:
+#             data = json.load(f)
+#         # Categories/items
+#         for cat in data.get("categories", []) or []:
+#             for it in cat.get("items", []) or []:
+#                 if isinstance(it, dict) and it.get("id") and it.get("name"):
+#                     item_name_by_id[str(it["id"])]=str(it["name"]) 
+#         # Combos top-level
+#         for combo in data.get("combos", []) or []:
+#             if isinstance(combo, dict) and combo.get("id") and combo.get("name"):
+#                 item_name_by_id[str(combo["id"])]=str(combo["name"]) 
+#         # Modifiers
+#         for mod in data.get("modifiers", []) or []:
+#             if isinstance(mod, dict) and mod.get("id") and mod.get("name"):
+#                 mod_id = str(mod["id"]) 
+#                 modifier_name_by_id[mod_id]=str(mod["name"]) 
+#                 for opt in mod.get("options", []) or []:
+#                     if isinstance(opt, dict) and opt.get("id") and opt.get("name"):
+#                         modifier_option_name[(mod_id, str(opt["id"]))]=str(opt["name"]) 
+#     except Exception:
+#         return item_name_by_id, modifier_name_by_id, modifier_option_name
+#     return item_name_by_id, modifier_name_by_id, modifier_option_name
 
 
 # ===== Models =====
@@ -124,25 +147,40 @@ async def send_order_status_change(req: OrderStatusChangeRequest) -> SendRespons
     This endpoint sends a notification when an order status changes (e.g., confirmed, preparing, ready, delivered).
     """
     logger.info("/send-order-status-change incoming to=%s payload=%s", req.to_phone_number, req.model_dump())
-    _require_e164(req.to_phone_number)
+    normalized_phone = _require_e164(req.to_phone_number)
 
     if WHATSAPP_SEND_ENABLED and WHATSAPP_ORDER_STATUS_TEMPLATE_NAME:
+        # Map status to Spanish for template display (English stays for agent tracking)
+        from main.whatsapp_client import _map_status_to_agent
+        display_status = _map_status_to_agent(req.new_status)
+        
         logger.info(
             f"/send-order-status-change sending template={WHATSAPP_ORDER_STATUS_TEMPLATE_NAME} lang={WHATSAPP_TEMPLATE_LANGUAGE} "
-            f"to={req.to_phone_number} params=[{{1}}={req.restaurant_name}, {{2}}={req.order_id}, {{3}}={req.new_status}]"
+            f"to={normalized_phone} params=[{{1}}={req.restaurant_name}, {{2}}={req.order_id}, {{3}}={display_status}] (English: {req.new_status})"
         )
         components = wa.build_order_status_template_components(
             restaurant_name=req.restaurant_name,
             order_id=req.order_id,
-            new_status=req.new_status,
+            new_status=display_status,
         )
-        res = await wa.send_template_message(
-            req.to_phone_number,
+        
+        # Use the new logging function that saves to agent context
+        # Note: We send English status to agent, Spanish status to template
+        order_meta = {
+            "order_id": req.order_id,
+            "restaurant_name": req.restaurant_name,
+            "new_status": req.new_status  # Keep English for agent tracking
+        }
+        
+        res = await wa.send_order_status_change_with_logging(
+            normalized_phone,
             WHATSAPP_ORDER_STATUS_TEMPLATE_NAME,
             language=WHATSAPP_TEMPLATE_LANGUAGE,
             components=components,
             phone_number_id=None,
+            order_meta=order_meta
         )
+        
         if res.get("success"):
             mid = res.get("message_id")
             logger.info(f"/send-order-status-change sent message_id={mid}")
@@ -150,23 +188,8 @@ async def send_order_status_change(req: OrderStatusChangeRequest) -> SendRespons
         logger.error(f"/send-order-status-change send failed status={res.get('status')} error={res.get('error')}")
         raise HTTPException(status_code=res.get("status", 502), detail=res.get("error", "Failed to send"))
 
-    # Fallback to free-form text
-    lines: List[str] = [
-        f"📋 *Nuevo Estado de Pedido*",
-        "",
-        f"🏪 Restaurante: {req.restaurant_name}",
-        f"🧾 ID de Pedido: #{req.order_id}",
-        f"🔄 *Nuevo Estado: {req.new_status}*",
-        "",
-        "🤖 Este es un mensaje automático; 🔐 por favor, no compartas datos sensibles."
-    ]
-    
-    body = "\n".join(lines)
-    logger.info("/send-order-status-change free-form body=\n%s", body)
-    sim_or_res = await wa.send_text_message(req.to_phone_number, body)
-    if sim_or_res.get("success"):
-        return SendResponse(message_id=sim_or_res.get("message_id") or "wa_unknown", status="queued")
-    raise HTTPException(status_code=sim_or_res.get("status", 502), detail=sim_or_res.get("error", "Failed to send"))
+    # No fallback - templates are mandatory
+    raise HTTPException(status_code=400, detail="WhatsApp template required but not available or failed")
 
 
 # ===== Additional generic send endpoints (scaffold) =====
@@ -194,16 +217,16 @@ class GenericSendResponse(BaseModel):
 
 @app.post("/send-message", response_model=GenericSendResponse)
 async def send_message(req: GenericSendRequest) -> GenericSendResponse:
-    _require_e164(req.to_phone_number)
+    normalized_phone = _require_e164(req.to_phone_number)
     if req.message_type == "text":
         if not req.content:
             raise HTTPException(status_code=400, detail="content is required for text")
-        res = await wa.send_text_message(req.to_phone_number, req.content, phone_number_id=req.phone_number_id)
+        res = await wa.send_text_message(normalized_phone, req.content, phone_number_id=req.phone_number_id)
     elif req.message_type == "template":
         if not req.template_name:
             raise HTTPException(status_code=400, detail="template_name is required for template")
         res = await wa.send_template_message(
-            req.to_phone_number,
+            normalized_phone,
             req.template_name,
             language=req.language or "es",
             components=req.components,
@@ -212,15 +235,15 @@ async def send_message(req: GenericSendRequest) -> GenericSendResponse:
     elif req.message_type == "image":
         if not req.media_url:
             raise HTTPException(status_code=400, detail="media_url is required for image")
-        res = await wa.send_image_message(req.to_phone_number, req.media_url, caption=req.caption, phone_number_id=req.phone_number_id)
+        res = await wa.send_image_message(normalized_phone, req.media_url, caption=req.caption, phone_number_id=req.phone_number_id)
     elif req.message_type == "document":
         if not req.media_url:
             raise HTTPException(status_code=400, detail="media_url is required for document")
-        res = await wa.send_document_message(req.to_phone_number, req.media_url, caption=req.caption, phone_number_id=req.phone_number_id)
+        res = await wa.send_document_message(normalized_phone, req.media_url, caption=req.caption, phone_number_id=req.phone_number_id)
     elif req.message_type == "interactive":
         if req.sections:
             res = await wa.send_list_message(
-                req.to_phone_number,
+                normalized_phone,
                 header=req.header or "",
                 body=req.content or "",
                 sections=req.sections,
@@ -228,7 +251,7 @@ async def send_message(req: GenericSendRequest) -> GenericSendResponse:
             )
         else:
             res = await wa.send_button_message(
-                req.to_phone_number,
+                normalized_phone,
                 header=req.header or "",
                 body=req.content or "",
                 buttons=req.buttons or [],
@@ -248,6 +271,7 @@ class ManualOrderTemplateRequest(BaseModel):
     to_phone_number: str
     restaurant_name: str
     order_id: str
+    customer_name: str = Field(description="Customer's first name (will be used in order ID display)")
     items_text: str = Field(description="Multi-line items summary, e.g. '2× Carne Picante\\n1× Combo Goleador'")
     total: float | str = Field(description="Total amount, numeric or preformatted string like '$190.00'")
     order_type: Optional[str] = Field(default=None, description="pickup | delivery (optional)")
@@ -260,7 +284,7 @@ async def send_confirmed_order_manual(req: ManualOrderTemplateRequest) -> SendRe
     Uses the configured template when available; otherwise falls back to styled free-form text.
     """
     logger.info("/send-confirmed-order-manual incoming to=%s payload=%s", req.to_phone_number, req.model_dump())
-    _require_e164(req.to_phone_number)
+    normalized_phone = _require_e164(req.to_phone_number)
 
     # Prepare values
     if isinstance(req.total, (int, float)):
@@ -282,53 +306,69 @@ async def send_confirmed_order_manual(req: ManualOrderTemplateRequest) -> SendRe
     if WHATSAPP_SEND_ENABLED and WHATSAPP_ORDER_TEMPLATE_NAME:
         logger.info(
             f"/send-confirmed-order-manual sending template={WHATSAPP_ORDER_TEMPLATE_NAME} lang={WHATSAPP_TEMPLATE_LANGUAGE} "
-            f"to={req.to_phone_number} params=[{{1}}={req.restaurant_name}, {{2}}={req.order_id}, {{3}}={order_type_text}, {{4}}=<items>, {{5}}={total_text}]"
+            f"to={normalized_phone} params=[{{1}}={req.restaurant_name}, {{2}}={req.order_id} - {req.customer_name.split()[0]}, {{3}}={order_type_text}, {{4}}=<items>, {{5}}={total_text}]"
         )
         components = wa.build_order_template_components(
             restaurant_name=req.restaurant_name,
             order_id=req.order_id,
+            customer_name=req.customer_name,
             order_type=order_type_text,
             items_text=req.items_text,
             total_text=total_text,
         )
-        res = await wa.send_template_message(
-            req.to_phone_number,
+        
+        # Use the new logging function that saves to agent context
+        order_meta = {
+            "order_id": req.order_id,
+            "restaurant_name": req.restaurant_name,
+            "customer_name": req.customer_name,
+            "order_type": order_type_text,
+            "items_text": req.items_text,
+            "total": req.total
+        }
+        
+        res = await wa.send_order_confirmation_with_logging(
+            normalized_phone,
             WHATSAPP_ORDER_TEMPLATE_NAME,
             language=WHATSAPP_TEMPLATE_LANGUAGE,
             components=components,
             phone_number_id=None,
+            order_meta=order_meta
         )
+        
         if res.get("success"):
             mid = res.get("message_id")
             logger.info(f"/send-confirmed-order-manual sent message_id={mid}")
             return SendResponse(message_id=mid or "wa_unknown", status="queued")
         logger.error(f"/send-confirmed-order-manual send failed status={res.get('status')} error={res.get('error')}")
-        raise HTTPException(status_code=res.get("status", 502), detail=res.get("error", "Failed to send"))
+        raise HTTPException(status_code=res.get("status"), detail=res.get("error", "Failed to send"))
 
-    # Fallback to free-form
-    lines: List[str] = [
-        f"✅ ¡Gracias por tu pedido en *{req.restaurant_name}*! ",
-        f"🧾 Confirmación: *#{req.order_id}*",
-    ]
-    if order_type_text:
-        lines.append(order_type_text)
-    lines.extend(["", "*Resumen:*", req.items_text, "", f"💵 Total: *{total_text}*", "", "🙌 ¡Gracias por tu preferencia!"])
-    body = "\n".join(lines)
-    logger.info("/send-confirmed-order-manual free-form body=\n%s", body)
-    sim_or_res = await wa.send_text_message(req.to_phone_number, body)
-    if sim_or_res.get("success"):
-        return SendResponse(message_id=sim_or_res.get("message_id") or "wa_unknown", status="queued")
-    raise HTTPException(status_code=sim_or_res.get("status", 502), detail=sim_or_res.get("error", "Failed to send"))
+    # No fallback - templates are mandatory
+    raise HTTPException(status_code=400, detail="WhatsApp template required but not available or failed")
 
 
 # ===== Helper Functions =====
 
-_E164_RE = re.compile(r"^\+[1-9]\d{7,14}$")
+from .phone_utils import normalize_phone_number
 
 
 def _require_e164(phone_number: str, field_name: str = "to_phone_number") -> None:
-    if not isinstance(phone_number, str) or not _E164_RE.match(phone_number):
-        raise HTTPException(status_code=400, detail=f"{field_name} must be E.164 format (e.g., +15551234567)")
+    """
+    Validates and normalizes phone number to E.164 format.
+    Uses sophisticated phone number parsing with fallback strategies.
+    """
+    normalized = normalize_phone_number(phone_number)
+    if not normalized:
+        raise HTTPException(
+            status_code=400, 
+            detail=f"{field_name} must be a valid phone number that can be normalized to E.164 format"
+        )
+    
+    # Update the phone number to the normalized version for consistent processing
+    # This ensures all downstream operations use the same format
+    if hasattr(phone_number, '__dict__'):  # If it's a Pydantic model field
+        setattr(phone_number, '_normalized_value', normalized)
+    return normalized
 
 
 # --- Disabled temporarily: /send-menu-options endpoint ---
